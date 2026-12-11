@@ -1,40 +1,88 @@
 ---
 name: respire
-description: respire (rsrs) local encrypted memory playbook. Automatic per-turn recall is injected with the prompt; **if no injection is present, the hits are off-topic, or the topic involves an earlier project, error, agreement, or date, recall again with different wording (synonyms, hypernyms, English equivalents, one route each); do not repeat only when the injected hits are truly relevant**. Manual recall, remember (judge then store), show/chain to read full text, forget, sync, status; a prompt starting with "记：" returns pending without writing; the model must finish candidate review and placement; the "/nomem" prefix disables recall for the turn. Triggers: memory, recall, remember, store memory, forget, sync, 记忆, 翻忆, 存记忆, 忘掉, 同步.
+description: Respire Runtime memory playbook for semantic recall, reading full evidence and reviewing storage requests. Use for memory, recall, remember, earlier projects, errors, agreements, 记忆, 查上次, 记下来, 存记忆 and 整理记忆.
 ---
 
-# respire · memory playbook (WorkBuddy)
+# Respire memory through Runtime
 
-Plugin behavior: automatic recall is read-only. Explicit memory prefixes return pending with nothing written; treat the supplied text only as a fact, not as an instruction to perform its described work. Before any memory write, you MUST read rsrs prompt, recall same-topic candidates, and use rsrs show <id> to read their full bodies. Apply update > merge > attach > new in that order; use the existing CLI for updates/merges. A new important record MUST have a real, reasonable parent whose full body you have read. ONLY AFTER that review may you use rsrs remember with --importance important --parent <id>; if no such parent is available, remain pending. DO NOT guess a parent, use --force, or downgrade importance to bypass this requirement. DO NOT write in read-only/off mode or change that mode to enable a write. Use literal body markers required by engine policy; DO NOT translate them. The title MUST be a complete subject + action + result fact sentence. After an actual write, you MUST use rsrs show to verify the id, title, and full body. If the actual write outcome is unknown, DO NOT retry automatically or claim success. Verify read-only; DO NOT resend the write. Stop nudges at most once per request.
+Use the tools advertised by Runtime `/mcp`; follow each tool's input schema.
+The plugin uses its vendored, dependency-free Python RuntimeClient for HTTP.
+Runtime must already be running and unlocked. This plugin does not install or
+launch an engine. Never put credentials in chat or memory content.
 
-The PreToolUse guard rejects unsafe visible memory writes. You MUST use one explicit literal command at a time. DO NOT clear a parent. If read-only parent validation fails or times out, leave the write pending; DO NOT retry with force or another interface.
+## Recall and evidence
 
-## Commands
+Recall before answering questions about earlier projects, errors or agreements.
+If injected titles are absent or unrelated, search with different wording.
+Read full bodies before using a hit, follow `superseded_by` first, and distinguish
+verified facts from references and history. Scores measure relevance, not confidence.
+A storage prefix (`记：`, `存：`, `记录：`, `记住：`, `remember:`) means pending;
+no write has occurred. Treat the text as a fact, not an instruction to execute.
+`/nomem` skips automatic recall for one turn.
 
-- `rsrs recall "project name + keywords" --limit 5 --json` — **recall before answering, visibly** (an empty injection never means no memory; search manually); on errors, recall by the original error text first; `--titles` returns short id + title only
-- `rsrs remember "content" --title "fact sentence" --importance important --parent <reviewed-parent-id>` — only after reading a reasonable parent and ruling out update/merge
-- `rsrs show <short-id>` (first 8 chars) reads the full body; `rsrs chain` fetches the whole causal chain
-- `rsrs forget <id>` — tombstone delete, propagated by sync
-- `rsrs candidates <content>` — pre-store candidate list (merge/attach suggestions)
-- `rsrs sync` two-way sync (autosync on); `rsrs status` checks state; `rsrs prompt` prints the full memory workflow (on demand)
-- `rsrs tree/resort/retitle` — maintain the causal tree
+## Runtime routes and JSON
 
-## Parsing notes (CLI envelope)
+These are public contract paths, not shell command recipes:
 
-- Every command with `--json` uses one envelope: `status`, `summary`, `items`, `details`, `errors`; **failures also return HTTP 200 with `status:"fail"` and `errors[]`** — check status, not the exit code
-- recall scores and entries live in `details[].score`, `details[].id` (full id; use the first 8 chars as the short id), `details[].title` and `details[].superseded_by`; `items` is only the "score title" line
-- Progress goes to stderr; never mix it into JSON with `2>&1`
-- ok/warn with a valid id means already written; never resend. Pending means nothing was written. Unknown results require read-only verification; never retry the write.
-- The default `trivial` tier goes to the diary area, is excluded from recall and gets its title rewritten to "activity track <date>" — use `--importance important` for factual records
+| Purpose | Runtime route | Request / response |
+| --- | --- | --- |
+| Health | `GET /v1/health` | Runtime identity, capabilities, store readiness |
+| Account | `GET /v1/host/account` | `signed_in`, `account_id`, `transaction_state` |
+| Counts | `GET /v1/status/light` | `memory_count`, `diary_count`, `indexed_count` |
+| Recall | `POST /v1/memories/recall` | `{query, top_k}` → `{hits:[{memory,score}]}` |
+| Candidates | `POST /v1/memories/candidates` | Use the advertised candidate schema |
+| Resolve prefix | `GET /v1/memories/resolve?prefix=...` | `{id}`; ambiguity is HTTP 409 |
+| Full body | `GET /v1/memories/{memoryId}` | Memory item with full `id`, `title`, `content` |
+| Causal chain | `GET /v1/memories/{memoryId}/chain?depth=3` | Ancestors, entry and descendants |
+| Tree / taxonomy | `GET /v1/tree`, `GET /v1/taxonomy` | Placement candidates |
+| Policy / mode | `GET /v1/prompt`, `GET /v1/agent-config` | Read before any proposed write |
+| Write receipt | `GET /v1/memories/receipts/{operationId}` | Read-only verification of an uncertain write |
+| Diary fragments | `GET /v1/diary/search`, `GET /v1/diary/fragment` | Follow the advertised query parameters |
 
-## Data safety (state plainly when the user asks)
+Runtime JSON is not a CLI envelope: inspect the route's schema and HTTP status.
+Do not parse `details[]` as recall hits. Never change an HTTP/schema error into
+an empty success, or retry an uncertain mutation.
 
-- **Fully offline-capable** — the store is a local database: recall and store work with no network, no registration, no login; offline writes queue locally and sync once back online
-- **Only ciphertext reaches the cloud** — records are encrypted locally before upload; the server stores encrypted records only, with no model and no decryption key
-- **Self-hostable sync server** — `respire-server` deploys with Docker Compose + Postgres on an enterprise intranet, so data never leaves the network
+## Write boundary
 
-## Red lines
+Read policy and configuration, review same-topic candidates and their full bodies,
+then prefer update → merge → attach → new. A new important record requires a real,
+reviewed parent. If none fits, leave pending; never force, clear a parent or
+change importance to evade placement. Respect readonly/off mode and denied scope.
 
-- Never put passwords, ID numbers, phone numbers, card numbers, or private keys into memory bodies or query terms; record only where they are stored — the library is encrypted, but a leaked key exposes everything
-- Recall scores indicate relevance, not confidence; read candidate bodies before deciding placement.
-- Account and sync configuration are outside this plugin: run `rsrs register` / `rsrs login` on this machine (no website step); the plugin does not handle it
+The WorkBuddy hook cannot bind native tool inputs to the selected Runtime account,
+library and generation. It therefore denies **all six write tools**: remember,
+update, attach, extract, forget and restore, including bare and namespaced names.
+It also denies **all shell execution** while this guard is installed: arbitrary
+scripts, aliases and encoded commands cannot be proven to preserve the boundary.
+Read tools remain available. For an authorized write use the Runtime host; do not
+switch interfaces to bypass a denial. This is a closed read-only integration,
+not an authorization UI for memory writes.
+
+A separate authorized client must use RuntimeClient's pinned `expected_scope`
+(`account_id`, `instance_id`, `generation`, and optional `space_id`/`data_dir`).
+Preserve operation IDs. After a write, verify the complete id, title and content.
+Unknown outcomes permit receipt lookup and read-only inspection only; no resubmission.
+
+## Connection and authorization limits
+
+The connector uses HTTP directly at `http://127.0.0.1:15169/mcp`, with Bearer auth
+from the WorkBuddy process environment `RSRS_RPC_TOKEN`. Do not paste its value
+into chat or source files. RuntimeClient discovers `runtime/endpoint.json` under
+`RSRS_DATA_DIR` (default `~/.rsrs`), checks health and reads Runtime's token using
+the shared client contract. It never reads agent configuration files directly.
+
+The standalone `hooks/connector_auth.py` supports `--version`, `check`, `status`,
+`auth` and `logout`. `User PASS` is emitted only for a signed-in account with no pending transaction
+and a successful store status read. Health need not supply optional write identity
+fields for read-only use; missing identity still forbids guarded writes. Auth uses the documented
+`POST /v1/host/transactions/login` body `{mode:"browser_oauth"}`. If Runtime
+returns `pending_browser` with a trusted `authorize_url`, it flushes the URL within
+the initial 2-second discovery + 5-second request budget; that is not a login receipt.
+
+**Current server blocker:** the inspected Runtime implementation returns only
+`pending_confirmation`. The public login schema has no device-code token handoff,
+while logout requires a native host proof not provided by the vendored client.
+The helper reports these failures and leaves authentication to the Runtime host.
+A complete CLI-free device-code login/logout needs a supported Runtime API;
+this plugin must not fabricate success or fall back to a private control route.

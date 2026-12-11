@@ -1,91 +1,40 @@
-# respire 连接器（WorkBuddy）
+# Respire WorkBuddy MCP 连接器
 
-把 `rsrs` 记忆库接成 WorkBuddy 的 **CLI 连接器**：连接器页可见、技能 `respire-memory` 随装随用。
-本目录是官方开放平台（open.workbuddy.cn）提交格式的源，也能一键装到本机先行验证。
+`connector-meta.json` 声明 `type: mcp`。包根目录的 `mcp.json` 使用
+`streamableHttp` 直连 `http://127.0.0.1:15169/mcp`，不启动传输子进程。
+WorkBuddy 环境须提供 `RSRS_RPC_TOKEN`；MCP 包不使用 CLI 预认证，也不包含 `cli.json`。
 
-## 目录
+布局已与本机 WorkBuddy 官方市场的 `canva-ai` MCP 包核对：连接配置位于包根目录，
+传输类型为 `streamableHttp`，没有 `cli.json` 或 `preAuth`。
 
-| 文件 | 用途 |
-| --- | --- |
-| `connector-meta.json` | 市场条目（id/中英名/描述/各 3 条示例/type=cli）——提交审核的主体 |
-| `cli.json` | 平台命令映射：`init` / `versionCheck` / `auth` / `unAuth` / `status` + `statusMatch` |
-| `icon.svg` | 卡片图标 |
-| `skills/respire-memory/SKILL.md` | 给模型看的操作法（技能名须与 `frontmatter.name` 一致） |
-| `install_local.py` | 本机安装/卸载（桌面端未上架时用） |
+安装包携带独立助手 `hooks/connector_auth.py` 与 `hooks/respire_runtime.py`，
+需要 Python 3.10+ 及现有 Runtime。安装器用助手检查账户，WorkBuddy 不会自动调度
+这些认证动作。status 检查真实账户及记忆库可读状态。
 
-## 本机安装（未上架前）
-
-```bash
-python3 connector/install_local.py              # 装 / 升级，幂等
-python3 connector/install_local.py --uninstall  # 卸（保留市场注册，便于重装）
+```sh
+python3 connector/install_local.py
+python3 connector/install_local.py --uninstall
+python3 connector/validate_connector.py
+python3 connector/validate_connector.py --offline
 ```
 
-装完**完全退出并重开 WorkBuddy**——连接器与技能都在启动时装载。
+安装器先检查账户，再备份注册表，更新插件缓存和市场镜像。安装后重启 WorkBuddy。
+校验器检查布局、元数据、MCP 传输、助手版本、真实 status（离线模式除外）、编译及 ZIP
+内容；ZIP 顶层含 meta、mcp、icon、skills、hooks，hooks 中含两个 Python 模块。
+校验器不会对真实账户发起登录或注销。
 
-脚本落盘六处（都以 `~/.workbuddy` 为根）：
+## 当前 Runtime 尚不能完成设备码 OAuth
 
-1. `plugins/known_marketplaces.json` —— 注册 directory 型市场 `risense-respire-connector`
-2. `plugins/cache/risense-respire-connector/respire-connector/<版本>/` —— 插件本体 ＋ `.codebuddy-directory-source.json`
-3. `plugins/installed_plugins.json` —— 安装条目 `respire-connector@risense-respire-connector`
-4. `settings.json` → `enabledPlugins` —— 启用插件
-5. `connectors-marketplace/connectors/respire-connector/` ＋ `.codebuddy-connector/connectors.json` ＋ `icons/respire-connector.svg` —— 连接器页的卡片与索引
-6. `connectors/<uid>/connector-states.json` —— 启用态 `{bound:true, enabled:true}`（v4 为准，v3 仅镜像）
+auth 向 `/v1/host/transactions/login` 提交 `{mode:"browser_oauth"}`，发现端点超时
+为 2 秒，请求超时为 5 秒。如果服务器返回 `pending_browser` 及受信任的
+`https://dash.rsrs.rs` 授权链接，助手立即输出并 flush；输出链接只表示 pending。
+`User\s+PASS` 只匹配已登录、无待确认事务且 `/v1/status/light` 可读的账户状态。
 
-为什么要脚本而不是命令：`codebuddy plugin` CLI 在桌面端运行期间会卡死（子进程 `epoll` 等主进程 IPC，`exit=124`），插件自带 hooks 也不被加载——只能直接写上述注册表。改动前一律备份到 `~/.workbuddy/.bak-install/connector-<时间戳>/`。
+但所检查服务器实际只返回 `pending_confirmation`。公开登录 schema 不接收云端设备码令牌，
+logout 还要求原生宿主证明。现有 CLI 的 `/oauth/device/code`、`/oauth/token` 流程最终
+通过私有宿主控制接口完成登录，不属于本次允许的接口范围。
 
-## 测试（提交前必跑）
-
-```bash
-python3 connector/validate_connector.py            # 全检（会真跑 status 探活）
-python3 connector/validate_connector.py --offline  # 只查静态，不碰外部命令
-```
-
-四层，对应审核最容易打回的地方：
-
-| 层 | 查什么 | 不过的后果 |
-| --- | --- | --- |
-| 包结构 | meta/cli/icon/skills 齐；`SKILL.md` 的 `name` 与目录名一致；description 够长 | 模型选不中技能，目录扫不出来 |
-| 市场条目 | 中英名/描述/各 2–5 条示例/`type` | 审核退回补材料 |
-| 命令契约 | `init`/`auth`/`unAuth`/`status` 三平台齐；`statusMatch` 是合法正则且**能命中真实输出**；`versionCheck` 版本达标 | 用户装上了却显示「未连接」或直接被判 needsUpgrade 跳过 |
-| 打包 | zip 顶层是 `connector-meta.json`，不能多套一层目录 | 上传解析失败 |
-
-**为什么单独测 `statusMatch`**：这是 CLI 连接器唯一的「连接判定」依据——平台只跑 `status` 命令再拿正则撞输出，撞不上就永远显示未连接，而命令本身是成功的，最难排查。
-
-## 三层验收（从弱到强）
-
-1. **契约层**：`validate_connector.py` 全绿（26 项）
-2. **平台层**：重启后在应用日志里应看到
-   ```
-   [ConnectorService] CLI auto-connect: <id> authenticated, updating to connected
-   [ConnectorService] CLI Connected: <id>
-   ```
-   （没这两行，说明平台压根没把它当 cli 连接器处理）
-3. **功能层**：按 SKILL.md 的命令手跑一次，确认 `--json` 信封正常
-   ```bash
-   rsrs --client-only recall "关键词" --titles --limit 3 --json
-   ```
-
-
-
-## 提交官方开放平台
-
-```bash
-cd connector && zip -qr ../respire-connector-1.0.0.zip connector-meta.json cli.json icon.svg skills
-```
-
-到 open.workbuddy.cn 控制台 → 连接器 → 新建 → 上传 zip。审核关注两处：
-
-1. `auth` 命令须能在 10 秒内输出登录 URL 且不依赖本地回调（本包用 `rsrs login --oauth --no-open`）
-2. 资质：个人认证能否发连接器，以创建页实际口径为准（官方文与第三方指南口径不一）
-
-## 命名
-
-- 市场 id / `source`：`respire`（提交用）
-- 本地插件名：`respire-connector`——不能叫 `respire`，会与仓库里的记忆插件（`plugins/respire`）撞名
-- 技能名：`respire-memory`
-
-## 已知边界
-
-1. `init` 走 `npm i -g @rsrsai/cli@latest`；本机若已是自建二进制（`~/.local/bin/rsrs`），`versionCheck` 通过即不会触发 `init`
-2. 官方市场刷新（`connectors-marketplace` 重拉 zip）会覆盖索引与镜像包，重跑 `install_local.py` 即可复原
-3. 该连接器与平台自带「记忆工程」定位重叠，上架文案需说明差异（本地加密、可离线、可自建同步）
+因此助手明确报告失败，不伪造 OAuth 或注销成功。要满足完整连接器认证要求，需要 Runtime
+公开设备授权、完成交接及可授权的注销契约。当前请在 Runtime 宿主登录并解锁，不得增加
+私有路由、记忆 CLI 子进程或直接配置文件回退。技能 `skills/respire-memory/SKILL.md`
+说明读取接口、证据规则、pending 存储及关闭的写守卫。

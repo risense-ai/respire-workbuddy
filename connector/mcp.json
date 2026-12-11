@@ -1,0 +1,11 @@
+{
+  "mcpServers": {
+    "respire": {
+      "type": "streamableHttp",
+      "url": "http://127.0.0.1:15169/mcp",
+      "headers": {
+        "Authorization": "Bearer ${RSRS_RPC_TOKEN}"
+      }
+    }
+  }
+}
