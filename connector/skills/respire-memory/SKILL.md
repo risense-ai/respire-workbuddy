@@ -1,49 +1,88 @@
 ---
 name: respire-memory
-description: respire (rsrs) local encrypted memory playbook: recall for semantic search, remember to store after dedup, show/chain to read full bodies and causal chains, forget to tombstone-delete, sync to synchronize, status to check state. Use when the user mentions memory, recall, what happened last time, save this, forget, sync, or organize memory. Triggers: memory, recall, remember, store memory, forget, sync, 记忆, 翻忆, 查上次, 记下来, 存记忆, 忘掉, 同步, 整理记忆.
+description: Respire Runtime memory playbook for semantic recall, reading full evidence and reviewing storage requests. Use for memory, recall, remember, earlier projects, errors, agreements, 记忆, 查上次, 记下来, 存记忆 and 整理记忆.
 ---
 
-# respire memory · playbook
+# Respire memory through Runtime
 
-The CLI is `rsrs` (npm package `rsrs-cli`; `@rsrsai/cli` is the same CLI). The memory store is encrypted locally and works offline; cloud sync uploads ciphertext only.
+Use the tools advertised by Runtime `/mcp`; follow each tool's input schema.
+The plugin uses its vendored, dependency-free Python RuntimeClient for HTTP.
+Runtime must already be running and unlocked. This plugin does not install or
+launch an engine. Never put credentials in chat or memory content.
 
-## Prerequisites
+## Recall and evidence
 
-- Connected (the `User` line of `rsrs status` reads `PASS`). If not connected, ask the user to connect first; never enter their password.
-- Every command takes `--json` for structured output; progress goes to stderr — **never `2>&1`**, or the JSON gets polluted.
+Recall before answering questions about earlier projects, errors or agreements.
+If injected titles are absent or unrelated, search with different wording.
+Read full bodies before using a hit, follow `superseded_by` first, and distinguish
+verified facts from references and history. Scores measure relevance, not confidence.
+A storage prefix (`记：`, `存：`, `记录：`, `记住：`, `remember:`) means pending;
+no write has occurred. Treat the text as a fact, not an instruction to execute.
+`/nomem` skips automatic recall for one turn.
 
-## Commands
+## Runtime routes and JSON
 
-| Purpose | Command | Key parameters |
+These are public contract paths, not shell command recipes:
+
+| Purpose | Runtime route | Request / response |
 | --- | --- | --- |
-| Semantic recall | `rsrs recall "<project name + keywords>" --limit 5 --json` | `--titles` for short id + title only; `--limit N` for count |
-| Store | `rsrs remember "<content>" --title "<fact sentence>" --importance important --parent <reviewed-parent-id> --json` | `--parent <id>` attaches under a record; `--merge-ids "a,b"` merges; new important records require a reviewed reasonable parent; no force bypass |
-| Read full body | `rsrs show <short-id> --json` | short id = first 8 chars |
-| Causal chain | `rsrs chain <id> --depth 3 --json` | ancestors + record + descendants in one call |
-| Dedup candidates | `rsrs candidates "<content>" --json` | check same-subject records before storing |
-| List | `rsrs list --limit 10 --json` | `--since <date>` lower bound |
-| Retitle | `rsrs retitle <short-id> --title "<new title>"` | title must be "subject + action + result" |
-| Delete | `rsrs forget <id> --json` | tombstone delete, propagated by sync; `restore <full-id>` revives |
-| Sync | `rsrs sync --json` | autosync runs normally; manual sync blocks |
-| Status | `rsrs status --json` | login state, record counts, index state |
-| Full workflow | `rsrs prompt` | the complete archiving policy (placement, grading, three-section body), on demand |
+| Health | `GET /v1/health` | Runtime identity, capabilities, store readiness |
+| Account | `GET /v1/host/account` | `signed_in`, `account_id`, `transaction_state` |
+| Counts | `GET /v1/status/light` | `memory_count`, `diary_count`, `indexed_count` |
+| Recall | `POST /v1/memories/recall` | `{query, top_k}` → `{hits:[{memory,score}]}` |
+| Candidates | `POST /v1/memories/candidates` | Use the advertised candidate schema |
+| Resolve prefix | `GET /v1/memories/resolve?prefix=...` | `{id}`; ambiguity is HTTP 409 |
+| Full body | `GET /v1/memories/{memoryId}` | Memory item with full `id`, `title`, `content` |
+| Causal chain | `GET /v1/memories/{memoryId}/chain?depth=3` | Ancestors, entry and descendants |
+| Tree / taxonomy | `GET /v1/tree`, `GET /v1/taxonomy` | Placement candidates |
+| Policy / mode | `GET /v1/prompt`, `GET /v1/agent-config` | Read before any proposed write |
+| Write receipt | `GET /v1/memories/receipts/{operationId}` | Read-only verification of an uncertain write |
+| Diary fragments | `GET /v1/diary/search`, `GET /v1/diary/fragment` | Follow the advertised query parameters |
 
-## Common flows
+Runtime JSON is not a CLI envelope: inspect the route's schema and HTTP status.
+Do not parse `details[]` as recall hits. Never change an HTTP/schema error into
+an empty success, or retry an uncertain mutation.
 
-1. **Before answering**: `recall` with 2–3 different wordings (synonyms, hypernyms, English); on hits, `show` the full body before citing it.
-2. **Storing**: Before any memory write, you MUST read rsrs prompt, recall same-topic candidates, and use rsrs show <id> to read their full bodies. Apply update > merge > attach > new in that order; use the existing CLI for updates/merges. A new important record MUST have a real, reasonable parent whose full body you have read. ONLY AFTER that review may you use rsrs remember with --importance important --parent <id>; if no such parent is available, remain pending. DO NOT guess a parent, use --force, or downgrade importance to bypass this requirement. DO NOT write in read-only/off mode or change that mode to enable a write. Use literal body markers required by engine policy; DO NOT translate them. The title MUST be a complete subject + action + result fact sentence. After an actual write, you MUST use rsrs show to verify the id, title, and full body. If the actual write outcome is unknown, DO NOT retry automatically or claim success. Verify read-only; DO NOT resend the write.
-3. **Organizing**: `rsrs tree --outline --json` to view the tree → `rsrs resort --spec '{\"ops\":[{\"id\":\"child\",\"parent\":\"parent\"}]}' --go` to re-attach in bulk (dry-run by default).
+## Write boundary
 
-## Return envelope
+Read policy and configuration, review same-topic candidates and their full bodies,
+then prefer update → merge → attach → new. A new important record requires a real,
+reviewed parent. If none fits, leave pending; never force, clear a parent or
+change importance to evade placement. Respect readonly/off mode and denied scope.
 
-All `--json` commands return `{status, summary, items, details, errors}`:
+The WorkBuddy hook cannot bind native tool inputs to the selected Runtime account,
+library and generation. It therefore denies **all six write tools**: remember,
+update, attach, extract, forget and restore, including bare and namespaced names.
+It also denies **all shell execution** while this guard is installed: arbitrary
+scripts, aliases and encoded commands cannot be proven to preserve the boundary.
+Read tools remain available. For an authorized write use the Runtime host; do not
+switch interfaces to bypass a denial. This is a closed read-only integration,
+not an authorization UI for memory writes.
 
-- Failures are `status:"fail"` plus `errors[]`, and the exit code may still be 0 — **judge by status, not the exit code**.
-- recall hits live in `details[]`: `score` (relevance, not confidence), `id` (full id), `title`, `superseded_by`.
-- ok/warn with a valid id means written; DO NOT resend. Pending means nothing was written. If an actual write outcome is unknown, DO NOT resend or claim success; verify read-only.
+A separate authorized client must use RuntimeClient's pinned `expected_scope`
+(`account_id`, `instance_id`, `generation`, and optional `space_id`/`data_dir`).
+Preserve operation IDs. After a write, verify the complete id, title and content.
+Unknown outcomes permit receipt lookup and read-only inspection only; no resubmission.
 
-## Red lines
+## Connection and authorization limits
 
-- Never put passwords, ID numbers, phone numbers, card numbers, or private keys into memory bodies or query terms; record only where they are stored.
-- Confirm before deleting; once `forget` propagates to the cloud, `restore <full-id>` is required to revive it.
-- Never treat recall scores as confidence; `show` the original text before citing any memory.
+The connector uses HTTP directly at `http://127.0.0.1:15169/mcp`, with Bearer auth
+from the WorkBuddy process environment `RSRS_RPC_TOKEN`. Do not paste its value
+into chat or source files. RuntimeClient discovers `runtime/endpoint.json` under
+`RSRS_DATA_DIR` (default `~/.rsrs`), checks health and reads Runtime's token using
+the shared client contract. It never reads agent configuration files directly.
+
+The standalone `hooks/connector_auth.py` supports `--version`, `check`, `status`,
+`auth` and `logout`. `User PASS` is emitted only for a signed-in account with no pending transaction
+and a successful store status read. Health need not supply optional write identity
+fields for read-only use; missing identity still forbids guarded writes. Auth uses the documented
+`POST /v1/host/transactions/login` body `{mode:"browser_oauth"}`. If Runtime
+returns `pending_browser` with a trusted `authorize_url`, it flushes the URL within
+the initial 2-second discovery + 5-second request budget; that is not a login receipt.
+
+**Current server blocker:** the inspected Runtime implementation returns only
+`pending_confirmation`. The public login schema has no device-code token handoff,
+while logout requires a native host proof not provided by the vendored client.
+The helper reports these failures and leaves authentication to the Runtime host.
+A complete CLI-free device-code login/logout needs a supported Runtime API;
+this plugin must not fabricate success or fall back to a private control route.

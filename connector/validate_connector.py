@@ -2,9 +2,9 @@
 """respire 连接器 · 提交前自检
 
 查四层，任一层不过就是审核会被打回的地方：
-    1. 包结构     —— connector-meta.json / cli.json / icon / skills 齐，且技能名与目录名一致
+    1. 包结构     —— connector-meta.json / mcp.json / icon / skills 齐，且技能名与目录名一致
     2. 市场条目   —— connector-meta.json 必填字段（官方要求：中英名/描述/示例/type）
-    3. 命令契约   —— cli.json 三平台齐、statusMatch 是合法正则且能命中真实输出、versionCheck 版本够
+    3. MCP 契约  —— streamableHttp 与 Bearer 头、独立助手版本及真实账户状态
     4. 打包       —— 打成 zip 后顶层必须是 connector-meta.json（不能多一层目录）
 
 用法：
@@ -14,16 +14,15 @@
 
 from __future__ import annotations
 
+import io
 import json
 import os
 import re
-import shutil
 import subprocess
 import sys
 import zipfile
 
 SRC = os.path.dirname(os.path.abspath(__file__))
-PLATFORMS = ("darwin", "linux", "win32")
 ok_n = 0
 fail: list[str] = []
 
@@ -54,7 +53,7 @@ def load(name: str):
 
 def check_layout() -> None:
     print("[1/4] 包结构")
-    for rel in ("connector-meta.json", "cli.json", "icon.svg"):
+    for rel in ("connector-meta.json", "mcp.json", "icon.svg"):
         if os.path.isfile(os.path.join(SRC, rel)):
             ok(rel)
         else:
@@ -104,10 +103,10 @@ def check_meta(meta) -> None:
             bad(f"缺字段 {k}")
         else:
             ok(k)
-    if meta.get("type") not in ("cli", "mcp"):
-        bad(f"type={meta.get('type')} 不是 cli/mcp")
+    if meta.get("type") != "mcp":
+        bad("type must be mcp")
     else:
-        ok(f"type={meta['type']}")
+        ok("type=mcp")
     for k in ("examples_zh", "examples_en"):
         v = meta.get(k) or []
         if not (2 <= len(v) <= 5):
@@ -118,104 +117,68 @@ def check_meta(meta) -> None:
             ok(f"{k} {len(v)} 条")
 
 
-def check_cli(cli, offline: bool) -> None:
-    print("[3/4] 命令契约 cli.json")
-    if not cli:
-        return
-    for cmd in ("init", "auth", "unAuth", "status"):
-        block = cli.get(cmd) or {}
-        miss = [p for p in PLATFORMS if not block.get(p)]
-        if miss:
-            bad(f"{cmd} 缺平台 {miss}")
-        else:
-            ok(f"{cmd} 三平台齐")
-
-    sm = cli.get("statusMatch")
-    try:
-        re.compile(sm or "")
-        ok(f"statusMatch 是合法正则：{sm!r}")
-    except re.error as e:
-        bad(f"statusMatch 不是合法正则：{e}")
-        return
-
-    plat = "win32" if sys.platform.startswith("win") else ("darwin" if sys.platform == "darwin" else "linux")
-    if offline:
-        print("  - 离线模式：跳过真实探活")
-        return
-
-    status_cmd = (cli.get("status") or {}).get(plat)
-    if not status_cmd:
-        bad(f"status 无 {plat} 命令，无法探活")
-        return
-    exe = status_cmd.split()[0]
-    if not shutil.which(exe):
-        bad(f"{plat} 上找不到命令 {exe} —— 用户装了也用不了，init 会先跑，但 status 会一直失败")
-        return
-    try:
-        out = subprocess.run(status_cmd, shell=True, capture_output=True, text=True, timeout=60).stdout
-    except subprocess.TimeoutExpired:
-        bad(f"status 命令 60 秒无响应：{status_cmd}")
-        return
-    if re.search(sm, out):
-        ok(f"探活命中：`{status_cmd}` 匹配 {sm!r} → 已连接")
+def check_mcp(offline: bool) -> None:
+    print("[3/4] MCP transport and standalone Python helper")
+    mcp = load("mcp.json")
+    expected = {"mcpServers": {"respire": {
+        "type": "streamableHttp", "url": "http://127.0.0.1:15169/mcp",
+        "headers": {"Authorization": "Bearer ${RSRS_RPC_TOKEN}"}}}}
+    if mcp != expected:
+        bad("mcp.json must use streamableHttp with explicit Bearer authentication and no preAuth")
     else:
-        bad(f"探活未命中：`{status_cmd}` 输出里没有 {sm!r}（用户会觉得「连上了但显示未连接」）")
-
-    vc = cli.get("versionCheck") or {}
-    if vc.get("command"):
-        vcmd = vc["command"].get(plat)
-        if not vcmd:
-            bad(f"versionCheck 缺 {plat}")
-            return
-        try:
-            vout = subprocess.run(vcmd, shell=True, capture_output=True, text=True, timeout=60).stdout
-        except subprocess.TimeoutExpired:
-            bad(f"versionCheck 超时：{vcmd}")
-            return
-        m = re.search(vc.get("versionPattern", r"(\d+\.\d+\.\d+)"), vout)
-        got = m.group(1) if m else None
-        want = vc.get("minVersion", "0.0.0")
-        if not got:
-            bad(f"versionCheck 抓不到版本号：{vout.strip()!r}")
-        elif tuple(map(int, got.split("."))) >= tuple(map(int, want.split("."))):
-            ok(f"版本 {got} ≥ minVersion {want}")
+        ok("direct Runtime /mcp; no CLI transport or pre-auth")
+    helper = os.path.join(SRC, "..", "plugins", "respire", "hooks", "connector_auth.py")
+    for name in ("connector_auth.py", "respire_runtime.py"):
+        path = os.path.join(os.path.dirname(helper), name)
+        if not os.path.isfile(path):
+            bad("missing " + name)
         else:
-            bad(f"版本 {got} < minVersion {want}，用户会被判定 needsUpgrade 直接跳过")
-
+            with open(path, encoding="utf-8") as source:
+                compile(source.read(), path, "exec")
+            ok(name + " compiles")
+    if offline:
+        print("  - offline: live account probe not performed")
+        return
+    for action, pattern in (("--version", r"respire-runtime-auth\s+(\d+\.\d+\.\d+)"),
+                            ("status", r"User\s+PASS")):
+        try:
+            result = subprocess.run([sys.executable, helper, action], capture_output=True,
+                                    text=True, encoding="utf-8", timeout=10)
+            if result.returncode or not re.search(pattern, result.stdout):
+                bad(action + ": " + (result.stderr.strip() or result.stdout.strip()))
+            else:
+                ok(action + " matches the connector contract")
+        except subprocess.TimeoutExpired:
+            bad(action + " exceeded 10 seconds")
 
 def check_zip() -> None:
-    print("[4/4] 打包口径")
-    out = os.path.join(os.path.dirname(SRC), "respire-connector-" + "1.0.0" + ".zip")
-    tmp = os.path.join("/tmp", "respire-connector-selfcheck.zip")
-    if os.path.isfile(tmp):
-        os.remove(tmp)
-    with zipfile.ZipFile(tmp, "w", zipfile.ZIP_DEFLATED) as z:
-        for rel in ("connector-meta.json", "cli.json", "icon.svg"):
-            z.write(os.path.join(SRC, rel), rel)
-        base = os.path.join(SRC, "skills")
-        for root, _dirs, files in os.walk(base):
-            for f in files:
-                full = os.path.join(root, f)
-                z.write(full, os.path.relpath(full, SRC))
-    with zipfile.ZipFile(tmp) as z:
-        roots = sorted({n.split("/")[0] for n in z.namelist()})
-    if "connector-meta.json" in roots and len(roots) <= 4:
-        ok(f"zip 顶层正确：{roots}")
-    else:
-        bad(f"zip 顶层不对（多包了一层？）：{roots}")
-    print(f"  · 试打：{tmp}（{os.path.getsize(tmp)} B）")
-    if out and os.path.isfile(out):
-        print(f"  · 仓内已有：{os.path.basename(out)}")
-
+    print("[4/4] package contents")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", zipfile.ZIP_DEFLATED) as archive:
+        for rel in ("connector-meta.json", "mcp.json", "icon.svg"):
+            archive.write(os.path.join(SRC, rel), rel)
+        for name in ("connector_auth.py", "respire_runtime.py"):
+            archive.write(os.path.join(SRC, "..", "plugins", "respire", "hooks", name), "hooks/" + name)
+        for root, _dirs, files in os.walk(os.path.join(SRC, "skills")):
+            for name in files:
+                path = os.path.join(root, name)
+                archive.write(path, os.path.relpath(path, SRC))
+    with zipfile.ZipFile(buffer) as archive:
+        required = {"connector-meta.json", "mcp.json", "icon.svg",
+                    "hooks/connector_auth.py", "hooks/respire_runtime.py",
+                    "skills/respire-memory/SKILL.md"}
+        if set(archive.namelist()) == required:
+            ok("flat connector package includes MCP, auth helper and Runtime client")
+        else:
+            bad("incorrect connector archive contents")
 
 def main() -> int:
     offline = "--offline" in sys.argv
     print(f"自检目录：{SRC}\n")
     meta = load("connector-meta.json")
-    cli = load("cli.json")
     check_layout()
     check_meta(meta)
-    check_cli(cli, offline)
+    check_mcp(offline)
     check_zip()
     print()
     if fail:

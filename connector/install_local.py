@@ -14,7 +14,7 @@
     2. plugins/cache/<市场>/<插件>/<版本>/                 插件本体 + .codebuddy-directory-source.json
     3. plugins/installed_plugins.json                     安装条目 <插件>@<市场>
     4. settings.json  enabledPlugins                      启用
-    5. connectors-marketplace/connectors/<插件>/          连接器市场卡片所需包目录（cli.json + skills/）
+    5. connectors-marketplace/connectors/<插件>/          连接器市场卡片所需包目录（mcp.json + hooks/ + skills/）
        connectors-marketplace/.codebuddy-connector/connectors.json   市场索引条目
        connectors-marketplace/icons/<插件>.svg                      卡片图标
     6. connectors/<uid>/connector-states.json             启用态 {bound:true, enabled:true}
@@ -27,14 +27,14 @@ from __future__ import annotations
 
 import json
 import os
-import re
 import shutil
 import subprocess
 import sys
 import time
 
 SRC = os.path.dirname(os.path.abspath(__file__))
-META = json.load(open(os.path.join(SRC, "connector-meta.json"), encoding="utf-8"))
+with open(os.path.join(SRC, "connector-meta.json"), encoding="utf-8") as metadata:
+    META = json.load(metadata)
 NAME = "respire-connector"          # 本地插件名：不能叫 respire，会与记忆插件撞名
 MARKET = "risense-respire-connector"
 VER = META.get("version", "1.0.0")
@@ -94,19 +94,24 @@ def plugin_manifest() -> dict:
         "name": NAME,
         "version": VER,
         "description": META.get("description_zh") or META.get("description", ""),
-        "keywords": ["skills", "cli"],
+        "keywords": ["skills", "mcp"],
+        "mcpServers": "./mcp.json",
         "extensions": {"ai.workbuddy": {"schemaVersion": "1.0.0", "display": display}},
     }
 
 
 def build_package(dest: str) -> None:
-    """装出 WorkBuddy 认的包布局（与官方市场里的 CLI 连接器同形）。"""
+    """MCP 配置放包根目录，与官方市场 MCP 连接器一致。"""
     if os.path.isdir(dest):
         shutil.rmtree(dest)
     os.makedirs(os.path.join(dest, "ai.workbuddy", "assets"))
     os.makedirs(os.path.join(dest, "skills", SKILL_DIR))
     write_json(os.path.join(dest, ".codebuddy-plugin", "plugin.json"), plugin_manifest())
-    shutil.copy2(os.path.join(SRC, "cli.json"), os.path.join(dest, "ai.workbuddy", "cli.json"))
+    shutil.copy2(os.path.join(SRC, "mcp.json"), os.path.join(dest, "mcp.json"))
+    os.makedirs(os.path.join(dest, "hooks"))
+    for name in ("connector_auth.py", "respire_runtime.py"):
+        shutil.copy2(os.path.join(SRC, "..", "plugins", "respire", "hooks", name),
+                     os.path.join(dest, "hooks", name))
     shutil.copy2(os.path.join(SRC, "icon.svg"), os.path.join(dest, "ai.workbuddy", "assets", "icon.svg"))
     shutil.copy2(os.path.join(SRC, "skills", SKILL_DIR, "SKILL.md"),
                  os.path.join(dest, "skills", SKILL_DIR, "SKILL.md"))
@@ -118,11 +123,12 @@ def backup(paths: list[str]) -> str:
     os.makedirs(bak, exist_ok=True)
     for p in paths:
         if os.path.isfile(p):
-            shutil.copy2(p, os.path.join(bak, p.replace(os.sep, "__")))
+            shutil.copy2(p, os.path.join(bak, os.path.relpath(p, WB).replace(os.sep, "__")))
     return bak
 
 
 def install() -> None:
+    verify()  # Do not mark the connector bound before a real account probe succeeds.
     now = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime())
     kp = os.path.join(WB, "plugins", "known_marketplaces.json")
     ip = os.path.join(WB, "plugins", "installed_plugins.json")
@@ -172,18 +178,13 @@ def install() -> None:
     # 5 连接器市场包目录 + 索引 + 图标
     cm = os.path.join(WB, "connectors-marketplace")
     cat_pkg = os.path.join(cm, "connectors", NAME)
-    if os.path.isdir(cat_pkg):
-        shutil.rmtree(cat_pkg)
-    os.makedirs(os.path.join(cat_pkg, "skills", SKILL_DIR))
-    shutil.copy2(os.path.join(SRC, "cli.json"), os.path.join(cat_pkg, "cli.json"))
-    shutil.copy2(os.path.join(SRC, "skills", SKILL_DIR, "SKILL.md"),
-                 os.path.join(cat_pkg, "skills", SKILL_DIR, "SKILL.md"))
+    build_package(cat_pkg)
     entry = {
         "id": NAME, "name": META["name"], "name_en": META.get("name_en", NAME),
         "description": META.get("description", ""),
         "description_zh": META.get("description_zh", ""),
         "description_en": META.get("description_en", ""),
-        "source": NAME, "type": META.get("type", "cli"),
+        "source": NAME, "type": "mcp",
         "examples_zh": META.get("examples_zh", []), "examples_en": META.get("examples_en", []),
     }
     d = read_json(idx, {"connectors": []})
@@ -235,29 +236,18 @@ def install() -> None:
             os.chmod(p3, 0o600)
         say("6 启用态已写（bound=true, enabled=true）")
 
-    verify()
+    say("安装完成；完全退出并重开 WorkBuddy 才生效。")
 
 
 def verify() -> None:
-    cli = read_json(os.path.join(SRC, "cli.json"))
-    plat = "win32" if sys.platform.startswith("win") else ("darwin" if sys.platform == "darwin" else "linux")
-    say("— 探活 —")
-    vc = cli.get("versionCheck") or {}
-    if vc.get("command"):
-        try:
-            out = subprocess.run(vc["command"][plat], shell=True, capture_output=True, text=True).stdout.strip()
-            m = re.search(vc.get("versionPattern", r"(\d+\.\d+\.\d+)"), out)
-            say(f"版本：{out!r} → {m.group(1) if m else '未识别'}（minVersion {vc.get('minVersion', '-')}）")
-        except Exception as e:  # noqa: BLE001
-            say(f"版本检查跳过：{e}")
-    try:
-        out = subprocess.run(cli["status"][plat], shell=True, capture_output=True, text=True).stdout
-    except Exception as e:  # noqa: BLE001
-        die(f"status 命令跑不起来：{e}")
-    ok = bool(re.search(cli.get("statusMatch", ""), out))
-    say(f"登录态：{'已连接' if ok else '未连接（请先 rsrs login）'}")
-    say("完事——完全退出并重开 WorkBuddy 才生效。")
-
+    helper = os.path.join(SRC, "..", "plugins", "respire", "hooks", "connector_auth.py")
+    for action in ("version", "status"):
+        result = subprocess.run([sys.executable, helper, action], capture_output=True,
+                                text=True, encoding="utf-8", timeout=10)
+        say(result.stdout.strip())
+        if result.returncode:
+            die(result.stderr.strip() or "Runtime 未连接；请在宿主中完成登录并解锁")
+    say("完全退出并重开 WorkBuddy 才生效。")
 
 def uninstall() -> None:
     kp = os.path.join(WB, "plugins", "known_marketplaces.json")
