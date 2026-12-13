@@ -44,11 +44,11 @@ Bearer 头使用 WorkBuddy 进程环境中的 `RSRS_RPC_TOKEN`。不要把令牌
 | SessionStart | 注入政策，读取 Runtime 账户及条目数量 |
 | UserPromptSubmit | 通过 `/v1/memories/recall` 注入标题，正文按需读取 |
 | 显式存储前缀 | 返回 pending，不写库，不执行事实中描述的任务 |
-| PreToolUse | 拒绝 remember/update/attach/extract/forget/restore，以及全部 Shell 执行 |
+| PreToolUse | 仅拒绝 remember/update/attach/extract/forget/restore 记忆写工具；Shell 与读取工具正常放行 |
 | Stop | 每请求至多提醒一次存储审查，不查询或写入记忆 |
 
-钩子无法把原生写工具或任意 Shell 程序绑定到确定的账户、记忆库和 generation，因此写守卫
-保持关闭。**启用此守卫会阻止全部 Shell 执行，包括与记忆无关的终端操作**；读取工具仍可用。
+钩子无法把原生记忆写工具绑定到确定的账户、记忆库和 generation，因此 6 个记忆写工具
+保持关闭；常规 Shell 执行与读取工具正常放行。
 需要写入时在 Runtime 宿主中完成，不得换接口绕过拒绝。`enabled` 只控制读取钩子及提醒，
 不会关闭写守卫。
 

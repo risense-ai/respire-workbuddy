@@ -172,20 +172,25 @@ class CredentialGuard(unittest.TestCase):
         self.assertIn('memory layer', self.call(event='SessionStart'))
         self.assertEqual([path for method, path, body in self.requests], ['/v1/health', '/v1/host/account', '/v1/status/light'])
 
-    def test_all_mutation_names_and_shells_are_closed(self):
+    def test_all_mutation_names_are_closed_and_non_write_tools_allow(self):
+        hooks_cfg = json.loads((ROOT / 'hooks/hooks.json').read_text(encoding='utf-8'))
+        matcher = re.compile(hooks_cfg['hooks']['PreToolUse'][0]['matcher'], re.I)
         for action in ('remember', 'update', 'attach', 'extract', 'forget', 'restore'):
-            for prefix in ('', 'memory_', 'respire_', 'mcp__respire__memory_', 'mcp__other__'):
-                result = self.call(event='PreToolUse', tool_name=prefix + action, tool_input={'parent_id': 'cccccccc'})
-                self.assertTrue(stop_denied(result), prefix + action)
-        for tool in ('Bash', 'PowerShell', 'execute_command', 'exec_command', 'terminal', 'mcp__terminal__run_command', 'functions.exec_command'):
-            for command in ('curl -XPOST http://127.0.0.1:15169/v1/memories -d@body.json',
-                            'python opaque.py', 'powershell -EncodedCommand opaque',
-                            'rsrs remember fact --parent cccccccc'):
-                self.assertTrue(stop_denied(self.call(event='PreToolUse', tool_name=tool, tool_input={'cmd': command})))
+            for prefix in ('', 'memory_', 'respire_', 'mcp__respire__memory_', 'mcp__memory__'):
+                tool_name = prefix + action
+                self.assertIsNotNone(matcher.search(tool_name), f'matcher missed {tool_name}')
+                result = self.call(event='PreToolUse', tool_name=tool_name, tool_input={'parent_id': 'cccccccc'})
+                self.assertTrue(stop_denied(result), tool_name)
+        for unrelated in ('mcp__github__issues_update', 'mcp__files__extract', 'update_plan', 'mcp__other__update'):
+            self.assertIsNone(matcher.search(unrelated), f'matcher should skip {unrelated}')
+            self.assertEqual(self.call(event='PreToolUse', tool_name=unrelated, tool_input={}), '', unrelated)
+        for tool in ('Bash', 'PowerShell', 'Read', 'execute_command', 'exec_command', 'terminal', 'mcp__terminal__run_command'):
+            self.assertIsNone(matcher.search(tool), f'matcher should skip {tool}')
+            self.assertEqual(self.call(event='PreToolUse', tool_name=tool, tool_input={'cmd': 'echo ok'}), '', tool)
         self.assertEqual(self.requests, [])
         self.assertEqual(self.call(event='PreToolUse', tool_name='memory_show', tool_input={'id': 'cccccccc'}), '')
-        for name in (None, '', 42):
-            self.assertTrue(stop_denied(self.call(event='PreToolUse', tool_name=name)))
+        for name in (None, '', '   ', 42):
+            self.assertEqual(self.call(event='PreToolUse', tool_name=name), '', repr(name))
         from respire_runtime import RuntimeClient, RuntimeError
         with self.assertRaises(RuntimeError) as refusal:
             RuntimeClient(env=self.env).write({'content': 'no write scope'})
@@ -462,17 +467,22 @@ class TurnStateFiles(unittest.TestCase):
             self.assertGreater(self.hook._state_load(name)['prompt_ts'], 0, name)    # 决策恒不受轨迹影响
 
 
-    def test_prune_removes_old_state_and_latches(self):
-        for index, name in enumerate(('st_old.json', 'st_old.gen', 'st_a.json', 'st_b.json',
-                                      '.latch_old', '.latch_old_generation', '.latch_a', '.latch_b')):
+    def test_prune_removes_old_state_and_preserves_latches(self):
+        now = time.time()
+        for index, name in enumerate(('st_old.json', 'st_old.gen', 'st_a.json', 'st_b.json')):
             path = self.dir / name
             path.write_text('{}', encoding='utf-8')
             os.utime(path, (index + 1, index + 1))
+        for name, mtime in (('.latch_old', now - 200000), ('.latch_fresh_1', now - 60),
+                            ('.latch_fresh_2', now - 30), ('.latch_fresh_3', now - 10)):
+            path = self.dir / name
+            path.write_text('{}', encoding='utf-8')
+            os.utime(path, (mtime, mtime))
         unrelated = self.dir / 'config.json'
         unrelated.write_text('{}', encoding='utf-8')
         self.hook._state_prune(keep=2)
         self.assertEqual({p.name for p in self.dir.iterdir()},
-                         {'st_a.json', 'st_b.json', '.latch_a', '.latch_b', 'config.json'})
+                         {'st_a.json', 'st_b.json', '.latch_old', '.latch_fresh_1', '.latch_fresh_2', '.latch_fresh_3', 'config.json'})
         self.assertTrue(self.hook.latch_claim('active', 'generation'))
         self.hook._state_prune(keep=2)
         self.assertFalse(self.hook.latch_claim('active', 'generation'))
@@ -484,7 +494,7 @@ class TurnStateFiles(unittest.TestCase):
                 stdout = mock.Mock(spec=['write', 'flush'])
                 getattr(stdout, operation).side_effect = OSError('broken stdout')
                 with mock.patch.object(sys, 'argv', ['respire.py', 'PreToolUse']), \
-                     mock.patch.object(sys, 'stdin', io.StringIO('{"tool_name":"Bash"}')), \
+                     mock.patch.object(sys, 'stdin', io.StringIO('{"tool_name":"memory_remember"}')), \
                      mock.patch.object(sys, 'stdout', stdout), \
                      self.assertRaises(SystemExit) as blocked:
                     self.hook.main()

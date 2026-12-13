@@ -136,7 +136,7 @@ def runtime_client():
     return RuntimeClient(timeouts={"health": 2000, "recall": 14000, "write": 18000})
 
 
-STATE_FILES_MAX = 64  # 状态与锁分别按 mtime 保留最近 64 个文件
+STATE_FILES_MAX = 64  # 状态文件按 mtime 保留最近 64 个（不再裁剪 .latch_ 去重锁）
 # 一次收尾锁（复核整改）：每会话独立锁文件，O_CREAT|O_EXCL 原子独占——并发 Stop 只有一个能落锁；
 # 锁不设 TTL；旧宿主的新请求会删除单一锁，历史锁按数量清理。无法落锁（目录不可写等）
 # 一律放行，绝不在没有锁保护的情况下 block。宿主内部提示（skip_prefixes 命中）在 mark_prompt
@@ -219,21 +219,21 @@ def _safe_mtime(path: str) -> float:
 
 
 def _state_prune(keep: int = STATE_FILES_MAX):
-    """状态与锁分别按 mtime 留新 keep 个；清除的旧锁不再保证迟到事件去重。"""
+    """状态文件按 mtime 留新 keep 个；保留 .latch_ 以确保同代 Stop 永久去重。"""
     try:
         d = _turn_dir()
         if not d:
             return
         names = os.listdir(d)
-        groups = ([n for n in names if n.startswith("st_") and n.endswith((".json", ".gen"))],
-                  [n for n in names if n.startswith(".latch_")])
-        for group in groups:
-            paths = sorted((os.path.join(d, n) for n in group), key=_safe_mtime)
-            for p in paths[:max(0, len(paths) - keep)]:
-                try:
-                    os.remove(p)
-                except OSError:
-                    pass
+        state_paths = sorted(
+            (os.path.join(d, n) for n in names if n.startswith("st_") and n.endswith((".json", ".gen"))),
+            key=_safe_mtime,
+        )
+        for p in state_paths[:max(0, len(state_paths) - keep)]:
+            try:
+                os.remove(p)
+            except OSError:
+                pass
     except OSError:
         pass
 
@@ -433,20 +433,20 @@ def on_prompt(data: dict, cfg: dict, engine) -> str:
     return do_recall(engine, query, cfg)
 
 
-WRITE_BLOCK = ("Respire denied this write or opaque shell execution: the hook cannot bind its "
+WRITE_BLOCK = ("Respire denied this memory write: the hook cannot bind its "
                "destination, account and scope. Do not bypass with another tool, CLI, HTTP client "
                "or script. Leave the write pending and use the Runtime host for authorization.")
-WRITE_TOOLS = re.compile(r"(?:^|[_./:-])(?:memory_)?(?:remember|update|attach|extract|forget|restore)$", re.I)
-SHELL_TOOLS = {"bash", "powershell", "pwsh", "terminal", "execute_command", "exec_command",
-               "run_command", "run_shell_command", "shell", "shell_command", "command", "exec"}
+WRITE_TOOLS = re.compile(
+    r"^(?:mcp__(?:respire|memory)__|(?:respire|memory)[_.:/-])?(?:memory_)?(?:remember|update|attach|extract|forget|restore)$",
+    re.I,
+)
 
 
 def guard_memory_tool(tool_name, args):
-    """Deny unbound mutations and shell execution, whose destination is opaque."""
+    """Deny unbound memory mutations; fail-open for non-memory tools or missing tool_name."""
     if not isinstance(tool_name, str) or not tool_name.strip():
-        return WRITE_BLOCK
-    name = tool_name.lower()
-    if WRITE_TOOLS.search(name) or re.split(r"__|[./:]", name)[-1] in SHELL_TOOLS:
+        return None
+    if WRITE_TOOLS.search(tool_name.lower()):
         return WRITE_BLOCK
     return None
 
