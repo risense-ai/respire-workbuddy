@@ -242,8 +242,11 @@ def install() -> None:
 def verify() -> None:
     helper = os.path.join(SRC, "..", "plugins", "respire", "hooks", "connector_auth.py")
     for action in ("version", "status"):
-        result = subprocess.run([sys.executable, helper, action], capture_output=True,
-                                text=True, encoding="utf-8", timeout=10)
+        try:
+            result = subprocess.run([sys.executable, helper, action], capture_output=True,
+                                    text=True, encoding="utf-8", timeout=15)
+        except subprocess.TimeoutExpired:
+            die("Runtime 状态检查超时；请确认宿主 Runtime 已启动并响应")
         say(result.stdout.strip())
         if result.returncode:
             die(result.stderr.strip() or "Runtime 未连接；请在宿主中完成登录并解锁")

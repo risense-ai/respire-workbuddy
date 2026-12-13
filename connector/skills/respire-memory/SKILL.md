@@ -53,11 +53,11 @@ change importance to evade placement. Respect readonly/off mode and denied scope
 The WorkBuddy hook cannot bind native tool inputs to the selected Runtime account,
 library and generation. It therefore denies **all six write tools**: remember,
 update, attach, extract, forget and restore, including bare and namespaced names.
-It also denies **all shell execution** while this guard is installed: arbitrary
-scripts, aliases and encoded commands cannot be proven to preserve the boundary.
-Read tools remain available. For an authorized write use the Runtime host; do not
-switch interfaces to bypass a denial. This is a closed read-only integration,
-not an authorization UI for memory writes.
+Shell and read tools remain available; direct shell or HTTP memory writes rely on
+Runtime scope/auth and operator discipline rather than a hook-enforced shell
+denial. For an authorized write use the Runtime host; do not switch interfaces to
+bypass a denial. This is a closed read-only integration, not an authorization UI
+for memory writes.
 
 A separate authorized client must use RuntimeClient's pinned `expected_scope`
 (`account_id`, `instance_id`, `generation`, and optional `space_id`/`data_dir`).

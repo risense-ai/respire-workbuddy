@@ -292,7 +292,7 @@ class CredentialGuard(unittest.TestCase):
                 self.assertTrue(stop_denied(raw), raw)
             else:
                 self.assertEqual(raw, '')
-        self.assertEqual([a[0] for a in self.recorded()].count('list'), 0)
+        self.assertFalse(any(method == 'POST' and path == '/v1/memories' for method, path, _ in self.requests))
         before = self.recorded()
         self.assertEqual(self.call(event='Stop', every=0), '')
         self.assertEqual(self.recorded(), before)
