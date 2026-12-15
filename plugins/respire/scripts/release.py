@@ -51,6 +51,9 @@ def verify_zip(data: bytes, tag: str, sha: str) -> None:
         if len(entries) != 1 or entries[0].get('version') != tag[1:] or entries[0].get('source') != './plugins/respire':
             raise ValueError('Marketplace entry does not match plugin version/layout')
         hook = archive.read('plugins/respire/hooks/respire.py').decode()
+        if 'from respire_runtime import' in hook:
+            archive.read('plugins/respire/hooks/respire_runtime.py')
+            archive.read('plugins/respire/hooks/connector_auth.py')
         if not re.search(r'^VERSION = "' + re.escape(tag[1:]) + r'"$', hook, re.M):
             raise ValueError('Tag does not match hook VERSION')
         for required in ('plugins/respire/hooks/hooks.json', 'LICENSE', 'README.md', 'install.sh', 'plugins/respire/skills/respire/SKILL.md'):
@@ -105,11 +108,9 @@ Source commit: {sha}
 
 The ZIP contains only committed files from this exact tag/commit; its comment records the SHA. Recovery never packages the current main in place of an older tag.
 
-Install: extract the ZIP and use `codebuddy plugin install respire@risense-workbuddy` after adding this repository as a plugin marketplace, or import it in WorkBuddy Desktop. The engine is installed separately with `npm i -g rsrs-cli@latest`.
+Install: extract the ZIP and use `codebuddy plugin install respire@risense-workbuddy` after adding this repository as a plugin marketplace. Runtime must already be running and authenticated; no memory CLI is installed.
 
-Verification: CI runs package validation and isolated credential-guard tests with temporary stub engines, including a required normal-input positive control and a dead-stub negative control. No real rsrs engine, user database or host installation is used. CI tests the workflow revision; recovery packages an existing tag without executing that tag's code.
-
-The original 0.4.1 source received independent Linux isolation verification: 66 PASS / 0 FAIL, including Stop reentry, N=3 cadence, live/dead stub controls and version-mismatch rejection. The Windows launcher fallback chain and actual GUI event dispatch/reentry were not independently verified. The full legacy test_hooks.sh suite was not run; its real-engine tail is intentionally excluded from CI. The new isolated CI entry does not establish real-host acceptance or full legacy-suite success. Credential detection remains heuristic.
+Verification: CI runs plugin validation, isolated loopback Runtime fixture tests and release policy tests. Fixtures do not establish real WorkBuddy event dispatch or real OAuth acceptance. Public Runtime device-code completion and native-proof logout remain prerequisites for the full connector auth contract. See README.md for current limits.
 
 sha256 {digest}
 '''

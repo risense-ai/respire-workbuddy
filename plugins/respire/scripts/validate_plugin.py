@@ -55,6 +55,8 @@ REQUIRED = [
     ".codebuddy-plugin/plugin.json",
     "hooks/hooks.json",
     "hooks/respire.py",
+    "hooks/respire_runtime.py",
+    "hooks/connector_auth.py",
     "hooks/respire.config.example.json",
     "skills/respire/SKILL.md",
     "tests/test_hooks.sh",
@@ -187,8 +189,9 @@ if hooks_cfg:
 
 # ---- 主脚本可编译 + fail-open 恒 exit 0 ----
 try:
-    py_compile.compile(os.path.join(ROOT, "hooks/respire.py"), doraise=True)
-    ok("respire.py compiles")
+    for name in ("respire.py", "respire_runtime.py", "connector_auth.py"):
+        py_compile.compile(os.path.join(ROOT, "hooks", name), doraise=True)
+        ok(name + " compiles")
 except Exception as e:
     fail(f"respire.py compile: {e}")
 src = read_text("hooks/respire.py")
