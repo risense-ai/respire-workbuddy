@@ -45,10 +45,16 @@ an empty success, or retry an uncertain mutation.
 
 ## Write boundary
 
-Read policy and configuration, review same-topic candidates and their full bodies,
-then prefer update → merge → attach → new. A new important record requires a real,
-reviewed parent. If none fits, leave pending; never force, clear a parent or
+Read policy and configuration, review same-topic candidates and their full bodies
+via `GET /v1/memories/{memoryId}` (abort writes on truncated/failed `show` or `503 index_pending`;
+governed writes go strictly through HTTP `/v1/*`), then prefer update (passing `expected_revision`
+when available) → merge → attach → new. If Runtime returns `422 candidate_review_required`,
+review candidates and pass `exact_revision` or use `update`/`merge`. A new important record
+requires a real, reviewed parent. If none fits, leave pending; never force, clear a parent or
 change importance to evade placement. Respect readonly/off mode and denied scope.
+Use canonical markers `【Cause】`, `【Action】`, `【Result】` on separate lines (and `【Trigger】`
+when applicable; legacy `【原因】`/`【操作】`/`【结果】`/`【触发】` remain readable on recall).
+On `request_id != null` after reading full bodies, submit positive `POST /v1/query-log/mark` (`source: "model"`).
 
 The WorkBuddy hook cannot bind native tool inputs to the selected Runtime account,
 library and generation. It therefore denies **all six write tools**: remember,
