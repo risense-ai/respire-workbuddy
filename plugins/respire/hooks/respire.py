@@ -13,7 +13,7 @@ import re
 import sys
 import time
 
-VERSION = "0.4.10"
+VERSION = "0.4.11"
 
 LOG_MAX = 256 * 1024
 
