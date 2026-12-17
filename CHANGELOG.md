@@ -1,5 +1,10 @@
 # Changelog
 
+## 0.4.11 — 2026-12-17
+
+- Migrate hooks and WorkBuddy connector off `rsrs` CLI to Runtime `/v1/*` and `/mcp`.
+- Fix empty-body `DELETE /v1/memories/{id}` scope verification in `respire_runtime.py` so deletions do not inject a JSON body.
+
 ## 0.4.10 — 2026-11-02
 
 - 注册真实 `PreToolUse` 写前门，使用 WorkBuddy 的 `permissionDecision: deny` 拒绝危险的可见 rsrs 写入。
