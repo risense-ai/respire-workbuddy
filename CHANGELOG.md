@@ -1,5 +1,9 @@
 # Changelog
 
+## 0.4.12 — 2026-12-18
+
+- Upgrade to M18 memory governance, 422/503 ProblemDetails handling, and English SSOT (#13).
+
 ## 0.4.11 — 2026-12-17
 
 - Migrate hooks and WorkBuddy connector off `rsrs` CLI to Runtime `/v1/*` and `/mcp`.
